@@ -82,6 +82,19 @@ The margin did not fall mainly because the fee line weakened; it fell
 because the business underneath the fees weakened far more. In 2022
 the bridge is the extreme case: the 3.7% reported margin was 0.0
 points ex fees plus 3.7 points of fees.
+
+Ninth cut (v9): the break-even cushion. Operating profit is exactly
+ex-fee profit plus fees, so the ex-fee profit is the cushion: in a
+profit year it is how far fees could fall, in dollars, before the
+industry hits zero operating profit (build_cushion, cushion.csv /
+cushion.png). In 2019 the cushion was $12.2B, 141.9% of that year's
+fees -- the industry could have lost every fee dollar and still
+earned $12.2B. By 2025 the cushion was $2.9B, just 34.1% of fees,
+and in 2022 it was $0.1B (1.3% of fees): a 1.3% fee decline would
+have erased the year's operating profit. The loss years read from
+the other side, as the break-even fee level (-ex-fee profit): 2020
+needed $50.2B of fees to break even, 13.57x the $3.7B collected,
+and 2021 needed $23.3B, 3.88x the $6.0B collected.
 """
 
 import csv
@@ -379,6 +392,43 @@ def build_margin_bridge(rows):
     return out
 
 
+def build_cushion(rows):
+    """Break-even cushion: ex-fee operating profit read as headroom.
+
+    Operating profit = ex-fee profit + fees, so the ex-fee profit is
+    the cushion. When it is positive, cushion_as_%_of_fees is how far
+    fees could fall before operating profit reaches zero (above 100%
+    means even losing all fees leaves a profit). When it is negative,
+    breakeven_fees_$B (-cushion) is the fee level that would have
+    broken even, and breakeven_fees_x_actual scales it against the
+    fees actually collected.
+    """
+    out = []
+    for r in rows:
+        cushion = r["op_profit_ex_fees_$B"]
+        fees = r["reported_fees_total_$B"]
+        breakeven = round(-cushion, 1)
+        if r["operating_profit_$B"] < 0:
+            status = "loss even with fees"
+        elif cushion > 0:
+            status = "profitable ex fees"
+        else:
+            status = "breakeven ex fees"
+        out.append({
+            "year": r["year"],
+            "operating_profit_$B": r["operating_profit_$B"],
+            "reported_fees_total_$B": fees,
+            "cushion_ex_fee_op_profit_$B": cushion,
+            "cushion_as_%_of_fees": (round(cushion / fees * 100, 1)
+                                     if cushion >= 0 and fees else ""),
+            "breakeven_fees_$B": breakeven,
+            "breakeven_fees_x_actual": (round(breakeven / fees, 2)
+                                        if breakeven > 0 and fees else ""),
+            "status": status,
+        })
+    return out
+
+
 def majority_threshold_rate(row):
     """Handling-cost rate (%) at which net fees = 50% of operating profit.
 
@@ -576,6 +626,27 @@ def main():
     fig.savefig(os.path.join(HERE, "margin_bridge.png"), dpi=120)
     plt.close(fig)
 
+    # ---- break-even cushion (v9) ----
+    cushion = build_cushion(rows)
+    with open(os.path.join(HERE, "cushion.csv"), "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(cushion[0].keys()))
+        w.writeheader()
+        w.writerows(cushion)
+
+    fig, ax = plt.subplots(figsize=(8.5, 4.2))
+    yrs_cu = [str(c["year"]) for c in cushion]
+    colors = ["#1f4e79" if c["cushion_ex_fee_op_profit_$B"] >= 0
+              else "#b00020" for c in cushion]
+    ax.bar(yrs_cu, [c["cushion_ex_fee_op_profit_$B"] for c in cushion],
+           color=colors)
+    ax.axhline(0, color="#555555", linewidth=0.8)
+    ax.set_ylabel("$B, operating profit ex fees")
+    ax.set_title("U.S. airlines: break-even cushion -- operating profit\n"
+                 "ex fees is how far fees could fall before breakeven (BTS)")
+    fig.tight_layout()
+    fig.savefig(os.path.join(HERE, "cushion.png"), dpi=120)
+    plt.close(fig)
+
     # ---- chart: operating profit vs ex-fee operating profit (profit years) --
     trend = [r for r in rows if r["operating_profit_$B"] > 0]
     yrs = [str(r["year"]) for r in trend]
@@ -707,6 +778,25 @@ def main():
           f"{b22['op_margin_ex_fees_%']:.1f} pts ex fees plus "
           f"{b22['fee_margin_%']:.1f} pts of fees.")
     print()
+    print("Break-even cushion (ex-fee operating profit as headroom):")
+    cu19 = next(c for c in cushion if c["year"] == 2019)
+    cu22 = next(c for c in cushion if c["year"] == 2022)
+    cu25 = next(c for c in cushion if c["year"] == 2025)
+    print(f"  2019: cushion ${cu19['cushion_ex_fee_op_profit_$B']:.1f}B "
+          f"({cu19['cushion_as_%_of_fees']:.1f}% of fees) -- the industry "
+          f"could have lost every fee dollar and still earned that much.")
+    print(f"  2022: cushion ${cu22['cushion_ex_fee_op_profit_$B']:.1f}B "
+          f"({cu22['cushion_as_%_of_fees']:.1f}% of fees) -- a fee decline "
+          f"of that size would have erased the year's operating profit.")
+    print(f"  2025: cushion ${cu25['cushion_ex_fee_op_profit_$B']:.1f}B "
+          f"({cu25['cushion_as_%_of_fees']:.1f}% of fees).")
+    for yr in (2020, 2021):
+        cu = next(c for c in cushion if c["year"] == yr)
+        print(f"  {yr}: loss even with fees -- break-even needed "
+              f"${cu['breakeven_fees_$B']:.1f}B of fees, "
+              f"{cu['breakeven_fees_x_actual']:.2f}x the "
+              f"${cu['reported_fees_total_$B']:.1f}B collected.")
+    print()
     print("Caveats: fee counterfactual holds expenses flat (upper bound);")
     print("the sensitivity relaxes that for baggage handling only --")
     print("seat/food/other ancillary revenue is NOT in the BTS fee lines,")
@@ -782,7 +872,7 @@ def main():
     print("Sources: SOURCES.md (results.csv, results.png, fee_mix.csv, "
           "fee_mix.png, sensitivity.csv, sensitivity.png, cumulative.csv, "
           "cumulative.png, eras.csv, per_airline.csv, per_airline.png, "
-          "margin_bridge.csv, margin_bridge.png, "
+          "margin_bridge.csv, margin_bridge.png, cushion.csv, cushion.png, "
           "big4_vs_rest.csv, big4_vs_rest.png written when EDGAR is up).")
 
 

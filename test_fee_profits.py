@@ -12,6 +12,7 @@ from fee_profits import (
     HANDLING_COST_RATES,
     build_big4_vs_rest,
     build_cumulative,
+    build_cushion,
     build_eras,
     build_margin_bridge,
     build_mix,
@@ -436,6 +437,77 @@ class TestMarginBridge(unittest.TestCase):
         self.assertEqual(b["op_margin_%"], 3.7)
         self.assertEqual(b["op_margin_ex_fees_%"], 0.0)
         self.assertEqual(b["fee_margin_%"], 3.7)
+
+
+class TestCushion(unittest.TestCase):
+    def setUp(self):
+        self.rows = build_rows()
+        self.cushion = build_cushion(self.rows)
+        self.by_year = {c["year"]: c for c in self.cushion}
+
+    def test_shape_and_identity(self):
+        self.assertEqual(len(self.cushion), len(self.rows))
+        for c, row in zip(self.cushion, self.rows):
+            self.assertEqual(c["year"], row["year"])
+            # cushion + fees = reported operating profit, exactly
+            self.assertAlmostEqual(
+                c["cushion_ex_fee_op_profit_$B"]
+                + c["reported_fees_total_$B"],
+                c["operating_profit_$B"], places=1)
+            # break-even fees = fees - operating profit
+            self.assertAlmostEqual(
+                c["breakeven_fees_$B"],
+                round(c["reported_fees_total_$B"]
+                      - c["operating_profit_$B"], 1), places=1)
+
+    def test_2019_cushion_exceeds_all_fees(self):
+        c = self.by_year[2019]
+        # cushion 20.8 - 8.6 = 12.2; 12.2 / 8.6 = 141.9%
+        self.assertEqual(c["cushion_ex_fee_op_profit_$B"], 12.2)
+        self.assertEqual(c["cushion_as_%_of_fees"], 141.9)
+        self.assertEqual(c["breakeven_fees_$B"], -12.2)
+        self.assertEqual(c["breakeven_fees_x_actual"], "")
+        self.assertEqual(c["status"], "profitable ex fees")
+
+    def test_2025_hand_math(self):
+        c = self.by_year[2025]
+        # cushion 11.4 - 8.5 = 2.9; 2.9 / 8.5 = 34.1%
+        self.assertEqual(c["cushion_ex_fee_op_profit_$B"], 2.9)
+        self.assertEqual(c["cushion_as_%_of_fees"], 34.1)
+        self.assertEqual(c["breakeven_fees_$B"], -2.9)
+        self.assertEqual(c["status"], "profitable ex fees")
+
+    def test_2022_cushion_is_near_zero(self):
+        c = self.by_year[2022]
+        self.assertEqual(c["cushion_ex_fee_op_profit_$B"], 0.1)
+        self.assertEqual(c["cushion_as_%_of_fees"], 1.3)
+
+    def test_loss_years_breakeven_multiples(self):
+        c20 = self.by_year[2020]
+        # break-even fees 50.2 = 13.57x the 3.7 collected
+        self.assertEqual(c20["breakeven_fees_$B"], 50.2)
+        self.assertEqual(c20["breakeven_fees_x_actual"], 13.57)
+        self.assertEqual(c20["cushion_as_%_of_fees"], "")
+        self.assertEqual(c20["status"], "loss even with fees")
+        c21 = self.by_year[2021]
+        self.assertEqual(c21["breakeven_fees_$B"], 23.3)
+        self.assertEqual(c21["breakeven_fees_x_actual"], 3.88)
+        self.assertEqual(c21["status"], "loss even with fees")
+
+    def test_statuses_cover_all_years(self):
+        statuses = {c["year"]: c["status"] for c in self.cushion}
+        self.assertEqual(statuses[2020], "loss even with fees")
+        self.assertEqual(statuses[2021], "loss even with fees")
+        for yr in (2019, 2022, 2023, 2024, 2025):
+            self.assertEqual(statuses[yr], "profitable ex fees")
+
+    def test_cushion_share_fell_and_2022_is_the_thinnest(self):
+        self.assertLess(self.by_year[2025]["cushion_as_%_of_fees"],
+                        self.by_year[2019]["cushion_as_%_of_fees"])
+        profit_years = [c for c in self.cushion
+                        if c["cushion_as_%_of_fees"] != ""]
+        thinnest = min(profit_years, key=lambda c: c["cushion_as_%_of_fees"])
+        self.assertEqual(thinnest["year"], 2022)
 
 
 if __name__ == "__main__":
