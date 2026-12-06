@@ -16,6 +16,7 @@ from fee_profits import (
     build_eras,
     build_margin_bridge,
     build_mix,
+    build_net_bridge,
     build_per_airline,
     build_rows,
     build_sensitivity,
@@ -508,6 +509,73 @@ class TestCushion(unittest.TestCase):
                         if c["cushion_as_%_of_fees"] != ""]
         thinnest = min(profit_years, key=lambda c: c["cushion_as_%_of_fees"])
         self.assertEqual(thinnest["year"], 2022)
+
+
+class TestNetBridge(unittest.TestCase):
+    def setUp(self):
+        self.rows = build_rows()
+        self.bridge = build_net_bridge(self.rows)
+        self.by_year = {n["year"]: n for n in self.bridge}
+
+    def test_shape_and_drag_identity(self):
+        self.assertEqual(len(self.bridge), len(self.rows))
+        for n, row in zip(self.bridge, self.rows):
+            self.assertEqual(n["year"], row["year"])
+            # drag + net income = operating profit, exactly
+            self.assertAlmostEqual(
+                n["below_line_drag_$B"] + n["net_income_$B"],
+                n["operating_profit_$B"], places=1)
+            # ex-fee net = ex-fee operating profit - drag
+            self.assertAlmostEqual(
+                n["net_income_ex_fees_$B"],
+                round(row["op_profit_ex_fees_$B"]
+                      - n["below_line_drag_$B"], 1), places=1)
+
+    def test_2019_hand_math(self):
+        n = self.by_year[2019]
+        # drag 20.8 - 14.8 = 6.0 (28.8% of op); net ex fees 14.8 - 8.6 = 6.2
+        self.assertEqual(n["below_line_drag_$B"], 6.0)
+        self.assertEqual(n["below_line_drag_as_%_of_op_profit"], 28.8)
+        self.assertEqual(n["net_income_ex_fees_$B"], 6.2)
+        self.assertEqual(n["net_margin_%"], 7.5)
+        self.assertEqual(n["net_margin_ex_fees_%"], 3.2)
+        self.assertEqual(n["fees_minus_net_income_$B"], -6.2)
+
+    def test_2025_hand_math(self):
+        n = self.by_year[2025]
+        # drag 11.4 - 6.0 = 5.4 (47.4% of op); net ex fees 6.0 - 8.5 = -2.5
+        self.assertEqual(n["below_line_drag_$B"], 5.4)
+        self.assertEqual(n["below_line_drag_as_%_of_op_profit"], 47.4)
+        self.assertEqual(n["net_income_ex_fees_$B"], -2.5)
+        self.assertEqual(n["net_margin_%"], 2.4)
+        self.assertEqual(n["net_margin_ex_fees_%"], -1.0)
+        self.assertEqual(n["fees_minus_net_income_$B"], 2.5)
+
+    def test_ex_fee_net_negative_in_every_recent_profit_year(self):
+        for yr in (2022, 2023, 2024, 2025):
+            self.assertLess(self.by_year[yr]["net_income_ex_fees_$B"], 0)
+
+    def test_2019_is_only_profit_year_positive_ex_fees_net(self):
+        positive = [n["year"] for n in self.bridge
+                    if n["operating_profit_$B"] > 0
+                    and n["net_income_ex_fees_$B"] > 0]
+        self.assertEqual(positive, [2019])
+
+    def test_loss_years_drag_is_negative_and_has_no_share(self):
+        for yr, drag in ((2020, -11.5), (2021, -14.5)):
+            n = self.by_year[yr]
+            self.assertEqual(n["below_line_drag_$B"], drag)
+            self.assertEqual(n["below_line_drag_as_%_of_op_profit"], "")
+            # net loss smaller in magnitude than the operating loss
+            self.assertGreater(n["net_income_$B"],
+                               n["operating_profit_$B"])
+
+    def test_drag_share_rose_while_drag_dollars_fell(self):
+        self.assertLess(self.by_year[2025]["below_line_drag_$B"],
+                        self.by_year[2019]["below_line_drag_$B"])
+        self.assertGreater(
+            self.by_year[2025]["below_line_drag_as_%_of_op_profit"],
+            self.by_year[2019]["below_line_drag_as_%_of_op_profit"])
 
 
 if __name__ == "__main__":

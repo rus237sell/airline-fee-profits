@@ -95,6 +95,23 @@ have erased the year's operating profit. The loss years read from
 the other side, as the break-even fee level (-ex-fee profit): 2020
 needed $50.2B of fees to break even, 13.57x the $3.7B collected,
 and 2021 needed $23.3B, 3.88x the $6.0B collected.
+
+Tenth cut (v10): the net-income bridge. Every earlier cut stops at
+operating profit, but net income is what is left after the below-the-
+line drag (interest, taxes and other non-operating items, net):
+net income = operating profit - drag, so ex-fee net income is
+exactly ex-fee operating profit minus the same drag
+(build_net_bridge, net_bridge.csv / net_bridge.png). The drag was
+$6.0B in 2019 (28.8% of operating profit) and $5.4B in 2025 (47.4%
+of a much smaller operating profit). Applying it flips the recent
+profit years below zero on a net basis: ex-fee net income is
+-$6.2B in 2022, -$0.4B in 2023, -$1.6B in 2024 and -$2.5B in 2025,
+and 2019 (+$6.2B) is the only profit year in the series that stays
+positive ex fees after the drag. In the loss years the drag is
+negative (-$11.5B in 2020, -$14.5B in 2021): below-the-line items
+partly offset the operating loss, so the net loss was smaller than
+the operating loss. The flat-expense caveat applies unchanged --
+this holds the drag fixed when the fees are removed.
 """
 
 import csv
@@ -429,6 +446,40 @@ def build_cushion(rows):
     return out
 
 
+def build_net_bridge(rows):
+    """Net-income bridge: operating profit minus the below-the-line
+    drag (interest, taxes and other non-operating items, net) is net
+    income, by definition in the BTS totals. Holding that drag fixed,
+    ex-fee net income = net income - fees = ex-fee operating profit
+    - drag, so a year can be profitable ex fees on an operating basis
+    (the v9 cushion) and still negative ex fees on a net basis. The
+    drag share is only shown for operating-profit years; in the loss
+    years the drag is negative, meaning below-the-line items partly
+    offset the operating loss.
+    """
+    out = []
+    for r in rows:
+        op = r["operating_profit_$B"]
+        net = r["net_income_$B"]
+        fees = r["reported_fees_total_$B"]
+        rev = r["operating_revenue_$B"]
+        drag = round(op - net, 1)
+        net_ex = round(net - fees, 1)
+        out.append({
+            "year": r["year"],
+            "operating_profit_$B": op,
+            "net_income_$B": net,
+            "below_line_drag_$B": drag,
+            "below_line_drag_as_%_of_op_profit": (
+                round(drag / op * 100, 1) if op > 0 else ""),
+            "net_margin_%": round(net / rev * 100, 1),
+            "net_income_ex_fees_$B": net_ex,
+            "net_margin_ex_fees_%": round(net_ex / rev * 100, 1),
+            "fees_minus_net_income_$B": round(fees - net, 1),
+        })
+    return out
+
+
 def majority_threshold_rate(row):
     """Handling-cost rate (%) at which net fees = 50% of operating profit.
 
@@ -647,6 +698,34 @@ def main():
     fig.savefig(os.path.join(HERE, "cushion.png"), dpi=120)
     plt.close(fig)
 
+    # ---- net-income bridge (v10) ----
+    net_bridge = build_net_bridge(rows)
+    with open(os.path.join(HERE, "net_bridge.csv"), "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(net_bridge[0].keys()))
+        w.writeheader()
+        w.writerows(net_bridge)
+
+    fig, ax = plt.subplots(figsize=(8.5, 4.2))
+    yrs_n = [str(n["year"]) for n in net_bridge]
+    x_n = range(len(yrs_n))
+    ax.bar([i - 0.2 for i in x_n],
+           [n["net_income_$B"] for n in net_bridge],
+           width=0.4, color="#1f4e79", label="Net income (reported)")
+    ax.bar([i + 0.2 for i in x_n],
+           [n["net_income_ex_fees_$B"] for n in net_bridge],
+           width=0.4, color="#b00020",
+           label="Ex-fee net income (drag held fixed)")
+    ax.axhline(0, color="#555555", linewidth=0.8)
+    ax.set_xticks(list(x_n))
+    ax.set_xticklabels(yrs_n)
+    ax.set_ylabel("$B")
+    ax.set_title("U.S. airlines: net income with and without reported\n"
+                 "baggage + change fees (below-the-line drag held fixed, BTS)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(os.path.join(HERE, "net_bridge.png"), dpi=120)
+    plt.close(fig)
+
     # ---- chart: operating profit vs ex-fee operating profit (profit years) --
     trend = [r for r in rows if r["operating_profit_$B"] > 0]
     yrs = [str(r["year"]) for r in trend]
@@ -797,6 +876,27 @@ def main():
               f"{cu['breakeven_fees_x_actual']:.2f}x the "
               f"${cu['reported_fees_total_$B']:.1f}B collected.")
     print()
+    print("Net-income bridge (below-the-line drag held fixed):")
+    nb19 = next(n for n in net_bridge if n["year"] == 2019)
+    nb25 = next(n for n in net_bridge if n["year"] == 2025)
+    print(f"  Drag: ${nb19['below_line_drag_$B']:.1f}B in 2019 "
+          f"({nb19['below_line_drag_as_%_of_op_profit']:.1f}% of operating "
+          f"profit) -> ${nb25['below_line_drag_$B']:.1f}B in 2025 "
+          f"({nb25['below_line_drag_as_%_of_op_profit']:.1f}%).")
+    print(f"  Ex-fee net income: 2019 "
+          f"${nb19['net_income_ex_fees_$B']:.1f}B "
+          f"({nb19['net_margin_ex_fees_%']:.1f}% margin) is the only "
+          f"profit year that stays positive; 2022-2025 are all negative "
+          f"ex fees on a net basis, 2025 at "
+          f"${nb25['net_income_ex_fees_$B']:.1f}B "
+          f"({nb25['net_margin_ex_fees_%']:.1f}% vs "
+          f"{nb25['net_margin_%']:.1f}% reported).")
+    for yr in (2020, 2021):
+        nb = next(n for n in net_bridge if n["year"] == yr)
+        print(f"  {yr}: drag ${nb['below_line_drag_$B']:.1f}B -- "
+              f"below-the-line items partly offset the operating loss, "
+              f"so the net loss was smaller than the operating loss.")
+    print()
     print("Caveats: fee counterfactual holds expenses flat (upper bound);")
     print("the sensitivity relaxes that for baggage handling only --")
     print("seat/food/other ancillary revenue is NOT in the BTS fee lines,")
@@ -873,6 +973,7 @@ def main():
           "fee_mix.png, sensitivity.csv, sensitivity.png, cumulative.csv, "
           "cumulative.png, eras.csv, per_airline.csv, per_airline.png, "
           "margin_bridge.csv, margin_bridge.png, cushion.csv, cushion.png, "
+          "net_bridge.csv, net_bridge.png, "
           "big4_vs_rest.csv, big4_vs_rest.png written when EDGAR is up).")
 
 
