@@ -112,6 +112,21 @@ negative (-$11.5B in 2020, -$14.5B in 2021): below-the-line items
 partly offset the operating loss, so the net loss was smaller than
 the operating loss. The flat-expense caveat applies unchanged --
 this holds the drag fixed when the fees are removed.
+
+Eleventh cut (v11): the rolling three-year lens. Single years are
+noisy -- 2020-2021 are pandemic outliers and 2022 is a near-zero
+ex-fee year -- so the series is also summed over every overlapping
+three-year window (build_rolling, rolling.csv / rolling.png).
+The window view changes the timing of the recovery: the
+2021-2023 window earned $3.8B of operating profit in total, yet
+was still -$18.2B ex fees (fees were 578.9% of that window's
+operating profit, because the 2021 loss sits inside it), and
+2022-2024 is the first window that is positive ex fees (+$10.3B,
+fees 70.2% of its $34.6B operating profit). The latest window,
+2023-2025, matches the recovery era exactly ($38.1B operating
+profit, $25.0B fees, $13.1B ex fees) -- so on a smoothed basis
+the industry only became profitable without fees in windows
+ending in 2024 or later.
 """
 
 import csv
@@ -480,6 +495,43 @@ def build_net_bridge(rows):
     return out
 
 
+def build_rolling(rows, window=3):
+    """Rolling-window lens: sum each overlapping `window`-year span.
+
+    Single-year fee shares swing with one-off years (the pandemic
+    losses, the near-zero ex-fee 2022), so each window totals revenue,
+    operating profit, net income and fees across its years and reads
+    the same identities on the smoothed totals. The fee share of
+    operating profit is only shown when the window's operating
+    profit is positive; a window can be positive in total and still
+    deeply negative ex fees when a loss year sits inside it.
+    """
+    out = []
+    for i in range(window - 1, len(rows)):
+        span = rows[i - window + 1:i + 1]
+        rev = round(sum(r["operating_revenue_$B"] for r in span), 1)
+        op = round(sum(r["operating_profit_$B"] for r in span), 1)
+        net = round(sum(r["net_income_$B"] for r in span), 1)
+        fees = round(sum(r["reported_fees_total_$B"] for r in span), 1)
+        ex = round(op - fees, 1)
+        out.append({
+            "window": f"{span[0]['year']}-{span[-1]['year']}",
+            "end_year": span[-1]["year"],
+            "years": window,
+            "operating_revenue_$B": rev,
+            "operating_profit_$B": op,
+            "net_income_$B": net,
+            "reported_fees_total_$B": fees,
+            "fees_share_of_revenue_%": round(fees / rev * 100, 1),
+            "fees_share_of_op_profit_%": (
+                round(fees / op * 100, 1) if op > 0 else ""),
+            "op_profit_ex_fees_$B": ex,
+            "op_margin_%": round(op / rev * 100, 1),
+            "op_margin_ex_fees_%": round(ex / rev * 100, 1),
+        })
+    return out
+
+
 def majority_threshold_rate(row):
     """Handling-cost rate (%) at which net fees = 50% of operating profit.
 
@@ -726,6 +778,30 @@ def main():
     fig.savefig(os.path.join(HERE, "net_bridge.png"), dpi=120)
     plt.close(fig)
 
+    # ---- rolling three-year lens (v11) ----
+    rolling = build_rolling(rows)
+    with open(os.path.join(HERE, "rolling.csv"), "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rolling[0].keys()))
+        w.writeheader()
+        w.writerows(rolling)
+
+    fig, ax = plt.subplots(figsize=(8.5, 4.2))
+    yrs_r = [r["window"] for r in rolling]
+    ax.plot(yrs_r, [r["operating_profit_$B"] for r in rolling],
+            marker="o", color="#1f4e79",
+            label="Operating profit, 3-year window (reported)")
+    ax.plot(yrs_r, [r["op_profit_ex_fees_$B"] for r in rolling],
+            marker="o", color="#b00020",
+            label="Ex-fee operating profit, 3-year window (expenses flat)")
+    ax.axhline(0, color="#555555", linewidth=0.8)
+    ax.set_ylabel("$B per 3-year window")
+    ax.set_title("U.S. airlines: rolling 3-year operating profit with and\n"
+                 "without reported baggage + change fees (BTS)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(os.path.join(HERE, "rolling.png"), dpi=120)
+    plt.close(fig)
+
     # ---- chart: operating profit vs ex-fee operating profit (profit years) --
     trend = [r for r in rows if r["operating_profit_$B"] > 0]
     yrs = [str(r["year"]) for r in trend]
@@ -816,6 +892,18 @@ def main():
           f"were {rec['fees_share_of_op_profit_%']:.1f}% of the "
           f"${rec['operating_profit_$B']:.1f}B operating profit; ex-fee "
           f"operating profit was ${rec['op_profit_ex_fees_$B']:.1f}B.")
+    print()
+    print("Rolling three-year lens:")
+    for r in rolling:
+        share = (f"{r['fees_share_of_op_profit_%']:.1f}%"
+                 if r["fees_share_of_op_profit_%"] != "" else "n/a (loss)")
+        print(f"  {r['window']}: operating profit "
+              f"${r['operating_profit_$B']:.1f}B, fees "
+              f"${r['reported_fees_total_$B']:.1f}B ({share} of op "
+              f"profit), ex-fee ${r['op_profit_ex_fees_$B']:.1f}B.")
+    first_pos = next(r for r in rolling if r["op_profit_ex_fees_$B"] > 0)
+    print(f"  First window positive ex fees: {first_pos['window']} "
+          f"(+${first_pos['op_profit_ex_fees_$B']:.1f}B).")
     print()
     print("Per-airline lens:")
     pa19 = next(p for p in per_airline if p["year"] == 2019)

@@ -18,6 +18,7 @@ from fee_profits import (
     build_mix,
     build_net_bridge,
     build_per_airline,
+    build_rolling,
     build_rows,
     build_sensitivity,
     majority_threshold_rate,
@@ -576,6 +577,79 @@ class TestNetBridge(unittest.TestCase):
         self.assertGreater(
             self.by_year[2025]["below_line_drag_as_%_of_op_profit"],
             self.by_year[2019]["below_line_drag_as_%_of_op_profit"])
+
+
+class TestRolling(unittest.TestCase):
+    def setUp(self):
+        self.rows = build_rows()
+        self.rolling = build_rolling(self.rows)
+        self.by_window = {r["window"]: r for r in self.rolling}
+
+    def test_shape_and_window_labels(self):
+        # 7 yearly rows, window 3 -> 5 overlapping windows
+        self.assertEqual(len(self.rolling), len(self.rows) - 2)
+        self.assertEqual([r["window"] for r in self.rolling],
+                         ["2019-2021", "2020-2022", "2021-2023",
+                          "2022-2024", "2023-2025"])
+        for r in self.rolling:
+            self.assertEqual(r["years"], 3)
+            self.assertEqual(r["end_year"], int(r["window"][-4:]))
+
+    def test_window_totals_match_yearly_rows(self):
+        for r in self.rolling:
+            start = int(r["window"][:4])
+            span = [row for row in self.rows
+                    if start <= row["year"] <= r["end_year"]]
+            self.assertEqual(len(span), 3)
+            for key in ("operating_revenue_$B", "operating_profit_$B",
+                        "net_income_$B", "reported_fees_total_$B"):
+                self.assertAlmostEqual(
+                    r[key], round(sum(x[key] for x in span), 1), places=1)
+            self.assertAlmostEqual(
+                r["op_profit_ex_fees_$B"],
+                round(r["operating_profit_$B"]
+                      - r["reported_fees_total_$B"], 1), places=1)
+
+    def test_2021_2023_positive_but_negative_ex_fees(self):
+        r = self.by_window["2021-2023"]
+        # op -17.3 + 7.9 + 13.2 = 3.8; fees 6.0 + 7.8 + 8.2 = 22.0
+        self.assertEqual(r["operating_profit_$B"], 3.8)
+        self.assertEqual(r["reported_fees_total_$B"], 22.0)
+        self.assertEqual(r["op_profit_ex_fees_$B"], -18.2)
+        self.assertEqual(r["fees_share_of_op_profit_%"], 578.9)
+
+    def test_first_window_positive_ex_fees_is_2022_2024(self):
+        positive = [r["window"] for r in self.rolling
+                    if r["op_profit_ex_fees_$B"] > 0]
+        self.assertEqual(positive, ["2022-2024", "2023-2025"])
+        r = self.by_window["2022-2024"]
+        # op 7.9 + 13.2 + 13.5 = 34.6; fees 7.8 + 8.2 + 8.3 = 24.3
+        self.assertEqual(r["operating_profit_$B"], 34.6)
+        self.assertEqual(r["op_profit_ex_fees_$B"], 10.3)
+        self.assertEqual(r["fees_share_of_op_profit_%"], 70.2)
+
+    def test_latest_window_matches_recovery_era(self):
+        r = self.by_window["2023-2025"]
+        self.assertEqual(r["operating_profit_$B"], 38.1)
+        self.assertEqual(r["reported_fees_total_$B"], 25.0)
+        self.assertEqual(r["op_profit_ex_fees_$B"], 13.1)
+        self.assertEqual(r["fees_share_of_op_profit_%"], 65.6)
+        self.assertEqual(r["op_margin_%"], 5.2)
+        self.assertEqual(r["op_margin_ex_fees_%"], 1.8)
+
+    def test_loss_windows_have_no_profit_share(self):
+        for label in ("2019-2021", "2020-2022"):
+            r = self.by_window[label]
+            self.assertLess(r["operating_profit_$B"], 0)
+            self.assertEqual(r["fees_share_of_op_profit_%"], "")
+
+    def test_window_parameter_is_respected(self):
+        two = build_rolling(self.rows, window=2)
+        self.assertEqual(len(two), len(self.rows) - 1)
+        self.assertEqual(two[0]["window"], "2019-2020")
+        # op 20.8 + -46.5 = -25.7; fees 8.6 + 3.7 = 12.3
+        self.assertEqual(two[0]["operating_profit_$B"], -25.7)
+        self.assertEqual(two[0]["op_profit_ex_fees_$B"], -38.0)
 
 
 if __name__ == "__main__":
