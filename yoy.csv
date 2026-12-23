@@ -1,0 +1,7 @@
+year,prev_year,revenue_change_$B,revenue_change_%,op_profit_change_$B,fees_change_$B,fees_change_%,op_profit_ex_fees_change_$B,driver
+2020,2019,-118.9,-60.6,-67.3,-4.9,-57.0,-62.4,ex-fee drove
+2021,2020,52.7,68.2,29.2,2.3,62.2,26.9,ex-fee drove
+2022,2021,81.2,62.5,25.2,1.8,30.0,23.4,ex-fee drove
+2023,2022,25.1,11.9,5.3,0.4,5.1,4.9,ex-fee drove
+2024,2023,10.9,4.6,0.3,0.1,1.2,0.2,ex-fee drove
+2025,2024,5.4,2.2,-2.1,0.2,2.4,-2.3,offset: ex-fee drove

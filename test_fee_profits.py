@@ -19,6 +19,7 @@ from fee_profits import (
     build_net_bridge,
     build_per_airline,
     build_rolling,
+    build_yoy,
     build_rows,
     build_sensitivity,
     majority_threshold_rate,
@@ -650,6 +651,63 @@ class TestRolling(unittest.TestCase):
         # op 20.8 + -46.5 = -25.7; fees 8.6 + 3.7 = 12.3
         self.assertEqual(two[0]["operating_profit_$B"], -25.7)
         self.assertEqual(two[0]["op_profit_ex_fees_$B"], -38.0)
+
+class TestYoy(unittest.TestCase):
+    def setUp(self):
+        self.rows = build_rows()
+        self.yoy = build_yoy(self.rows)
+        self.by_year = {r["year"]: r for r in self.yoy}
+
+    def test_shape(self):
+        self.assertEqual(len(self.yoy), len(self.rows) - 1)
+        self.assertEqual([r["year"] for r in self.yoy],
+                         [2020, 2021, 2022, 2023, 2024, 2025])
+        for r in self.yoy:
+            self.assertEqual(r["prev_year"], r["year"] - 1)
+
+    def test_identity_holds_every_year(self):
+        for r in self.yoy:
+            self.assertAlmostEqual(
+                r["fees_change_$B"] + r["op_profit_ex_fees_change_$B"],
+                r["op_profit_change_$B"], places=1)
+
+    def test_2020_collapse_was_mostly_ex_fee(self):
+        r = self.by_year[2020]
+        # op 20.8 -> -46.5 (-67.3); fees 8.6 -> 3.7 (-4.9); ex 12.2 -> -50.2 (-62.4)
+        self.assertEqual(r["op_profit_change_$B"], -67.3)
+        self.assertEqual(r["fees_change_$B"], -4.9)
+        self.assertEqual(r["op_profit_ex_fees_change_$B"], -62.4)
+        self.assertEqual(r["revenue_change_$B"], -118.9)
+        self.assertEqual(r["driver"], "ex-fee drove")
+
+    def test_2022_rebound_was_mostly_ex_fee(self):
+        r = self.by_year[2022]
+        # op -17.3 -> 7.9 (+25.2); fees +1.8; ex -23.3 -> 0.1 (+23.4)
+        self.assertEqual(r["op_profit_change_$B"], 25.2)
+        self.assertEqual(r["fees_change_$B"], 1.8)
+        self.assertEqual(r["op_profit_ex_fees_change_$B"], 23.4)
+        self.assertEqual(r["driver"], "ex-fee drove")
+
+    def test_2025_fell_despite_fees_rising(self):
+        r = self.by_year[2025]
+        # op 13.5 -> 11.4 (-2.1); fees 8.3 -> 8.5 (+0.2); ex 5.2 -> 2.9 (-2.3)
+        self.assertEqual(r["op_profit_change_$B"], -2.1)
+        self.assertEqual(r["fees_change_$B"], 0.2)
+        self.assertEqual(r["op_profit_ex_fees_change_$B"], -2.3)
+        self.assertTrue(r["driver"].startswith("offset"))
+
+    def test_fees_rose_every_year_from_2021_but_never_much(self):
+        for yr in (2021, 2022, 2023, 2024, 2025):
+            self.assertGreater(self.by_year[yr]["fees_change_$B"], 0)
+            self.assertLessEqual(self.by_year[yr]["fees_change_$B"], 2.3)
+        for yr in (2022, 2023, 2024, 2025):
+            self.assertLessEqual(self.by_year[yr]["fees_change_$B"], 1.8)
+
+    def test_ex_fee_abs_move_exceeds_fees_abs_move_every_year(self):
+        for r in self.yoy:
+            self.assertGreater(abs(r["op_profit_ex_fees_change_$B"]),
+                               abs(r["fees_change_$B"]))
+
 
 
 if __name__ == "__main__":

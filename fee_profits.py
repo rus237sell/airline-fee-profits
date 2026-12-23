@@ -127,6 +127,18 @@ fees 70.2% of its $34.6B operating profit). The latest window,
 profit, $25.0B fees, $13.1B ex fees) -- so on a smoothed basis
 the industry only became profitable without fees in windows
 ending in 2024 or later.
+
+Twelfth cut (v12): the year-over-year delta lens. Levels hide who
+moved: operating profit is fees plus ex-fee profit, so each year's
+change in operating profit is exactly the change in fees plus the
+change in ex-fee profit (build_yoy, yoy.csv / yoy.png). The split
+reverses the level story in the recovery: fees rose every year
+from 2021 on, but never by more than $2.3B (and by at most $1.8B
+from 2022 on), while ex-fee profit
+swung by $23-27B in the pandemic/recovery years and by -$2.3B in
+2025. So 2025's $2.1B operating-profit decline happened despite
+fees rising $0.2B -- the business underneath fell $2.3B -- and
+2022's $25.2B rebound was $23.4B ex-fee against only $1.8B of fees.
 """
 
 import csv
@@ -532,6 +544,48 @@ def build_rolling(rows, window=3):
     return out
 
 
+def build_yoy(rows):
+    """Year-over-year delta lens: each year's change in operating
+    profit split into its two exact parts.
+
+    Operating profit = fees + ex-fee profit in every year, so
+    delta_op = delta_fees + delta_ex_fee_profit with nothing left
+    over (up to 0.1 rounding). This answers a different question
+    from the level cuts: not how large fees are, but whether a
+    year's profit *move* came from the fee line or from the
+    business underneath it. The driver label names the larger
+    absolute part, or "offset" when the two parts move in opposite
+    directions (the smaller part then partly cancels the larger).
+    Percent changes are only shown against a positive base year:
+    a % change off a loss year is not meaningful.
+    """
+    out = []
+    for prev, r in zip(rows, rows[1:]):
+        d_rev = round(r["operating_revenue_$B"] - prev["operating_revenue_$B"], 1)
+        d_op = round(r["operating_profit_$B"] - prev["operating_profit_$B"], 1)
+        d_fees = round(r["reported_fees_total_$B"] - prev["reported_fees_total_$B"], 1)
+        d_ex = round(r["op_profit_ex_fees_$B"] - prev["op_profit_ex_fees_$B"], 1)
+        if d_fees == 0 and d_ex == 0:
+            driver = "no change"
+        elif d_fees * d_ex < 0:
+            driver = "offset: ex-fee drove" if abs(d_ex) > abs(d_fees) else "offset: fees drove"
+        else:
+            driver = "ex-fee drove" if abs(d_ex) >= abs(d_fees) else "fees drove"
+        out.append({
+            "year": r["year"],
+            "prev_year": prev["year"],
+            "revenue_change_$B": d_rev,
+            "revenue_change_%": round(d_rev / prev["operating_revenue_$B"] * 100, 1),
+            "op_profit_change_$B": d_op,
+            "fees_change_$B": d_fees,
+            "fees_change_%": (round(d_fees / prev["reported_fees_total_$B"] * 100, 1)
+                              if prev["reported_fees_total_$B"] > 0 else ""),
+            "op_profit_ex_fees_change_$B": d_ex,
+            "driver": driver,
+        })
+    return out
+
+
 def majority_threshold_rate(row):
     """Handling-cost rate (%) at which net fees = 50% of operating profit.
 
@@ -802,6 +856,32 @@ def main():
     fig.savefig(os.path.join(HERE, "rolling.png"), dpi=120)
     plt.close(fig)
 
+    # ---- year-over-year delta lens (v12) ----
+    yoy = build_yoy(rows)
+    with open(os.path.join(HERE, "yoy.csv"), "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(yoy[0].keys()))
+        w.writeheader()
+        w.writerows(yoy)
+
+    fig, ax = plt.subplots(figsize=(8.5, 4.2))
+    yrs_y = [str(y["year"]) for y in yoy]
+    ax.bar(yrs_y, [y["fees_change_$B"] for y in yoy],
+           color="#c55a11", label="Change in reported fees ($B)")
+    ax.bar(yrs_y, [y["op_profit_ex_fees_change_$B"] for y in yoy],
+           bottom=[y["fees_change_$B"] for y in yoy],
+           color="#1f4e79", label="Change in ex-fee operating profit ($B)")
+    ax.plot(yrs_y, [y["op_profit_change_$B"] for y in yoy],
+            color="#b00020", marker="D", linewidth=0,
+            label="Change in operating profit ($B, total)")
+    ax.axhline(0, color="#555555", linewidth=0.8)
+    ax.set_ylabel("$B change vs prior year")
+    ax.set_title("U.S. airlines: year-over-year change in operating profit,\n"
+                 "split into fees vs ex-fee profit (BTS)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(os.path.join(HERE, "yoy.png"), dpi=120)
+    plt.close(fig)
+
     # ---- chart: operating profit vs ex-fee operating profit (profit years) --
     trend = [r for r in rows if r["operating_profit_$B"] > 0]
     yrs = [str(r["year"]) for r in trend]
@@ -904,6 +984,15 @@ def main():
     first_pos = next(r for r in rolling if r["op_profit_ex_fees_$B"] > 0)
     print(f"  First window positive ex fees: {first_pos['window']} "
           f"(+${first_pos['op_profit_ex_fees_$B']:.1f}B).")
+    print()
+    print("Year-over-year delta lens:")
+    for y in yoy:
+        print(f"  {y['year']}: operating profit {y['op_profit_change_$B']:+.1f}B "
+              f"= fees {y['fees_change_$B']:+.1f}B + ex-fee "
+              f"{y['op_profit_ex_fees_change_$B']:+.1f}B ({y['driver']}).")
+    y25 = next(y for y in yoy if y["year"] == 2025)
+    print(f"  2025 fell despite fees rising: fees {y25['fees_change_$B']:+.1f}B "
+          f"could not cover the ex-fee {y25['op_profit_ex_fees_change_$B']:+.1f}B.")
     print()
     print("Per-airline lens:")
     pa19 = next(p for p in per_airline if p["year"] == 2019)
@@ -1061,7 +1150,8 @@ def main():
           "fee_mix.png, sensitivity.csv, sensitivity.png, cumulative.csv, "
           "cumulative.png, eras.csv, per_airline.csv, per_airline.png, "
           "margin_bridge.csv, margin_bridge.png, cushion.csv, cushion.png, "
-          "net_bridge.csv, net_bridge.png, "
+          "net_bridge.csv, net_bridge.png, rolling.csv, rolling.png, "
+          "yoy.csv, yoy.png, "
           "big4_vs_rest.csv, big4_vs_rest.png written when EDGAR is up).")
 
 
